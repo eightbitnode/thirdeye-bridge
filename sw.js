@@ -9,7 +9,7 @@
 // Bump CACHE_NAME whenever bridge-v1.html changes. `activate` deletes every
 // cache that is not the current name, which is what makes an old shell go away.
 
-const CACHE_NAME = 'te-bridge-v1-1';
+const CACHE_NAME = 'te-bridge-v1-2';
 const ASSETS = ['./bridge-v1.html'];
 
 self.addEventListener('install', function (event) {
