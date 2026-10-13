@@ -35,6 +35,11 @@
     // =========================================================================
 
     var VERSION = 'v1';
+    // Bump on EVERY change to this file. Echoed in the ready marker and in the
+    // page's logged errors, so a stale cached shell is identifiable from the mod's
+    // console instead of being inferred. The filename version covers protocol
+    // breaks; this covers same-protocol revisions.
+    var SHELL_REV = 4;
     var CHUNK_SIZE = 1500;
     var MAX_CHUNKS = 5000;
     var BUFFER_TTL_MS = 30000;
@@ -135,7 +140,7 @@
         delete _loadBuffers[id];
         _loadBuffers[id] = chunks;
         expire(_loadBuffers, id);
-        send(id, true, chunks[0], undefined, { chunked: true, part: 0, total: chunks.length });
+        send(id, true, chunks[0], undefined, { chunked: true, part: 0, total: chunks.length, payloadLen: value.length });
     }
 
     // `id` here is the id of the LOAD being continued --- the buffer key --- which
@@ -228,7 +233,7 @@
 
     // The version is in the FILENAME as well as this marker, so a stale cached
     // page is a 404 rather than a page that answers with an old protocol.
-    document.title = 'TE_BRIDGE_READY:' + VERSION;
+    document.title = 'TE_BRIDGE_READY:' + VERSION + ':r' + SHELL_REV;
 })();
 </script>
 </body>

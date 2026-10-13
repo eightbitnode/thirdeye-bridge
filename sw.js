@@ -1,22 +1,26 @@
 // Third Eye storage bridge --- offline shell cache.
 //
-// Without this the bridge needs the network on every game launch. With it the
-// page loads from cache and the fragment channel keeps working offline, since a
-// fragment change never touches the network in the first place.
+// The page itself needs the network only ONCE per launch: a fragment change is a
+// same-document navigation, so everything after the first commit is local. This
+// worker exists so that "once" can be zero when offline.
 //
-// Scope is this directory, so nothing else on the origin is affected.
-//
-// Bump CACHE_NAME whenever bridge-v1.html changes. `activate` deletes every
-// cache that is not the current name, which is what makes an old shell go away.
+// NETWORK-FIRST, deliberately. A cache-first worker keeps serving whatever shell
+// it cached, so a fix deployed to Pages would never reach a browser that had
+// already loaded once --- the mod would run old code indefinitely while the
+// server, and every test, reported the new one. It also let a NEW worker's
+// install-time fetch be answered by the OLD worker's cache, re-caching the very
+// bytes it was trying to replace. Network-first costs one request per launch
+// (already paid) and bounds staleness at a single session.
 
-const CACHE_NAME = 'te-bridge-v1-3';
-const ASSETS = ['./bridge-v1.html'];
+const CACHE_NAME = 'te-bridge-v1-4';
+const SHELL = './bridge-v1.html';
 
 self.addEventListener('install', function (event) {
+    self.skipWaiting();
     event.waitUntil(
         caches.open(CACHE_NAME)
-            .then(function (cache) { return cache.addAll(ASSETS); })
-            .then(function () { return self.skipWaiting(); })
+            .then(function (cache) { return cache.addAll([SHELL]); })
+            .catch(function () { /* offline install: the fetch handler copes */ })
     );
 });
 
@@ -33,15 +37,24 @@ self.addEventListener('activate', function (event) {
     );
 });
 
-// Cache-first for the shell, network-first for nothing else. A navigation that
-// cannot reach the network still gets the cached shell, which is the point.
 self.addEventListener('fetch', function (event) {
     event.respondWith(
-        caches.match(event.request).then(function (cached) {
-            if (cached) { return cached; }
-            return fetch(event.request).catch(function () {
-                return caches.match('./bridge-v1.html');
-            });
-        })
+        fetch(event.request)
+            .then(function (response) {
+                // Refresh the offline copy on every successful load.
+                if (response && response.status === 200 && event.request.method === 'GET') {
+                    const copy = response.clone();
+                    caches.open(CACHE_NAME)
+                        .then(function (cache) { cache.put(event.request, copy); })
+                        .catch(function () {});
+                }
+                return response;
+            })
+            .catch(function () {
+                // Offline: fall back to the last good shell.
+                return caches.match(event.request).then(function (cached) {
+                    return cached || caches.match(SHELL);
+                });
+            })
     );
 });
