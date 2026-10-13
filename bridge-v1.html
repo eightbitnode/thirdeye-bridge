@@ -128,6 +128,11 @@
         for (var i = 0; i < value.length; i += CHUNK_SIZE) {
             chunks.push(value.slice(i, i + CHUNK_SIZE));
         }
+        // ALWAYS start fresh. A previous read can be abandoned before its final
+        // `next` --- the mod times out, or the session ends --- and ids are reused
+        // across sessions, so a surviving buffer would be resumed and the caller
+        // would receive part 1 where it expects part 0 ("out of order").
+        delete _loadBuffers[id];
         _loadBuffers[id] = chunks;
         expire(_loadBuffers, id);
         send(id, true, chunks[0], undefined, { chunked: true, part: 0, total: chunks.length });
