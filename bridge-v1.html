@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <!-- No network of any kind, at all. `default-src 'none'` already covers
+         connect-/img-/form-action; connect-src is spelled out only so a reader
+         can see the intent without knowing CSP fallback rules. This file is
+         served from the same repository it constrains, so it is a guard against
+         a modified *script*, not against a modified *file*. -->
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'; worker-src 'self';">
+    <title>TE_BRIDGE_BOOT</title>
+</head>
+<body>
+<script>
+(function () {
+    'use strict';
+
+    // =========================================================================
+    // Third Eye storage bridge --- protocol v1
+    // =========================================================================
+    // Panorama can push a URL at this page and subscribe to its title. It cannot
+    // call into it. So the request travels in the URL fragment and the response
+    // travels in document.title:
+    //
+    //   in : <url>#<encodeURIComponent(JSON.stringify({ q, f, a }))>
+    //   out: document.title = "TE_RES:" + JSON.stringify(response)
+    //
+    // The fragment is never sent to the server, and changing only a fragment is
+    // a same-document navigation -- so this page loads once, then answers
+    // `hashchange` forever without reloading. That is the whole transport.
+    //
+    // This page owns no protocol state beyond in-flight chunk buffers. The
+    // queue, retries and readiness live in the mod, where they can be debugged.
+    // =========================================================================
+
+    var VERSION = 'v1';
+    var CHUNK_SIZE = 1500;
+    var MAX_CHUNKS = 5000;
+    var BUFFER_TTL_MS = 30000;
+    var STORE_KEY = 'te_config';
+
+    var _sendSeq = 0;
+    var _lastRequestId = '';
+    var _loadBuffers = Object.create(null);
+    var _saveBuffers = Object.create(null);
+
+    function fail(message) {
+        document.title = 'TE_BRIDGE_ERROR:' + message;
+    }
+
+    // Ids are minted by the mod. The pattern is shared with it: an id this page
+    // rejects is dropped with no reply, which the mod can only see as a timeout.
+    function isValidId(id) {
+        return typeof id === 'string' && /^te_\d+_\d+$/.test(id);
+    }
+
+    // `_seq` is load-bearing, not decoration. Assigning document.title the string
+    // it already holds fires no HTMLTitle event, so a response identical to the
+    // previous one would be silently lost. The counter guarantees every response
+    // title differs from the last.
+    function send(id, ok, data, error, extra) {
+        var resp = { id: id, ok: !!ok, _seq: ++_sendSeq };
+        if (data !== undefined) { resp.data = data; }
+        if (error) { resp.error = String(error); }
+        if (extra) {
+            for (var k in extra) {
+                if (Object.prototype.hasOwnProperty.call(extra, k)) { resp[k] = extra[k]; }
+            }
+        }
+        document.title = 'TE_RES:' + JSON.stringify(resp);
+    }
+
+    // Standard base64 of UTF-8 bytes. Uses `unescape` (which percent-DECODES the
+    // %XX that encodeURIComponent produced) and not `escape`, the historical
+    // opposite --- `escape` leaves `=` padding intact, and the leftover `%` from
+    // the encoded text then makes the paired decode throw "URI malformed", which
+    // reads as a broken bridge rather than as a broken codec.
+    function encodeText(text) {
+        return btoa(unescape(encodeURIComponent(String(text))));
+    }
+
+    function decodeText(text) {
+        return decodeURIComponent(escape(atob(String(text))));
+    }
+
+    function expire(buffer, id) {
+        setTimeout(function () { delete buffer[id]; }, BUFFER_TTL_MS);
+    }
+
+    // -- Operations -----------------------------------------------------------
+
+    function opSave(id, key, value) {
+        localStorage.setItem(decodeText(key), decodeText(value));
+        send(id, true);
+    }
+
+    // Chunks accumulate and commit only on the final part, so a lost chunk can
+    // never leave a half-written config in storage. The ack carries part/total:
+    // without them the mod cannot tell "chunk 1 of 3 stored" from "the save is
+    // complete", and would finish after the first chunk.
+    function opSaveChunk(id, key, part, total, chunk) {
+        if (!Number.isInteger(part) || !Number.isInteger(total) ||
+            part < 0 || part >= total || total > MAX_CHUNKS) {
+            send(id, false, undefined, 'Invalid save chunk boundaries');
+            return;
+        }
+        if (!_saveBuffers[id]) {
+            _saveBuffers[id] = new Array(total);
+            expire(_saveBuffers, id);
+        }
+        _saveBuffers[id][part] = decodeText(chunk);
+
+        if (part + 1 === total) {
+            var full = _saveBuffers[id].join('');
+            delete _saveBuffers[id];
+            localStorage.setItem(decodeText(key), full);
+            send(id, true);
+        } else {
+            send(id, true, undefined, undefined, { savePartAck: part });
+        }
+    }
+
+    function opLoad(id, key) {
+        var value = localStorage.getItem(decodeText(key));
+        // null means "nothing stored yet", which is the first-run path. It is
+        // distinct from "" and must survive as null.
+        if (value === null) {
+            send(id, true, null);
+            return;
+        }
+        if (value.length <= CHUNK_SIZE) {
+            send(id, true, value);
+            return;
+        }
+        var chunks = [];
+        for (var i = 0; i < value.length; i += CHUNK_SIZE) {
+            chunks.push(value.slice(i, i + CHUNK_SIZE));
+        }
+        _loadBuffers[id] = chunks;
+        expire(_loadBuffers, id);
+        send(id, true, chunks[0], undefined, { chunked: true, part: 0, total: chunks.length });
+    }
+
+    // `id` here is the id of the LOAD being continued --- the buffer key --- which
+    // the caller passes explicitly. Sending `part` in its place would address the
+    // reply to a chunk index and the caller would discard it as a stale frame.
+    function opNext(id, part) {
+        var chunks = _loadBuffers[id];
+        if (!chunks || !Number.isInteger(part) || part < 0 || part >= chunks.length) {
+            delete _loadBuffers[id];
+            send(id, false, undefined, 'Invalid chunk index');
+            return;
+        }
+        var isLast = (part + 1 === chunks.length);
+        if (isLast) { delete _loadBuffers[id]; }
+        send(id, true, chunks[part], undefined, { chunked: true, part: part, total: chunks.length });
+    }
+
+    function opRemove(id, key) {
+        localStorage.removeItem(decodeText(key));
+        send(id, true);
+    }
+
+    var OPERATIONS = {
+        save: opSave,
+        saveChunk: opSaveChunk,
+        load: opLoad,
+        next: opNext,
+        remove: opRemove
+    };
+
+    // -- Fragment router ------------------------------------------------------
+
+    function onFragment() {
+        var hash = location.hash;
+        if (!hash || hash.length < 2) { return; }
+
+        var msg;
+        try {
+            msg = JSON.parse(decodeURIComponent(hash.slice(1)));
+        } catch (e) {
+            return;
+        }
+        if (!msg || typeof msg.q !== 'string' || !Array.isArray(msg.a)) { return; }
+
+        // A repeat of the last request must not run twice: re-navigating to a
+        // fragment already in the URL fires no hashchange, but a retry after a
+        // failed navigation could still deliver the same request again.
+        if (msg.q === _lastRequestId) { return; }
+        if (!Object.prototype.hasOwnProperty.call(OPERATIONS, msg.f)) { return; }
+
+        // Every operation carries its request id as the FIRST argument and answers
+        // with it. Validating here rather than inside each operation means one
+        // place covers all of them --- an unchecked operation would answer a
+        // malformed request instead of dropping it.
+        var id = msg.a[0];
+        if (!isValidId(id)) { return; }
+
+        _lastRequestId = msg.q;
+
+        // A response that matched the previous title exactly would fire no event,
+        // and on the very first request that previous title is this page's own
+        // boot title. Clearing first removes that one collision.
+        document.title = '';
+        try {
+            // The id is already the first element, so the operation's arguments
+            // follow it directly. Signatures therefore read (id, ...payload),
+            // which is also the order the README documents.
+            OPERATIONS[msg.f].apply(null, msg.a);
+        } catch (e) {
+            send(id, false, undefined, (e && e.message) ? e.message : e);
+        }
+    }
+
+    // -- Boot -----------------------------------------------------------------
+
+    try {
+        var probeKey = '__te_bridge_probe__';
+        localStorage.setItem(probeKey, '1');
+        localStorage.removeItem(probeKey);
+    } catch (e) {
+        fail('localStorage unavailable: ' + ((e && e.message) ? e.message : e));
+        return;
+    }
+
+    if ('serviceWorker' in navigator) {
+        try { navigator.serviceWorker.register('./sw.js').catch(function () {}); } catch (e) {}
+    }
+
+    window.addEventListener('hashchange', onFragment);
+
+    // The version is in the FILENAME as well as this marker, so a stale cached
+    // page is a 404 rather than a page that answers with an old protocol.
+    document.title = 'TE_BRIDGE_READY:' + VERSION;
+})();
+</script>
+</body>
+</html>
