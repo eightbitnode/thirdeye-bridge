@@ -38,13 +38,20 @@ There is no backend. GitHub serves a static file and never learns anything.
 ## Deploying
 
 **Status: deployed.** Live at
-`https://bzihnali.github.io/thirdeye-bridge/bridge-v1.html`, which is the URL
+`https://eightbitnode.github.io/thirdeye-bridge/bridge-v1.html`, which is the URL
 `core/storage_bridge.js` in the Third Eye repo pins as `BRIDGE_URL`.
 
 1. Commit every file in this directory to the default branch, at the repository root.
 2. Settings → Pages → Source: *Deploy from a branch*, branch `main`, folder `/ (root)`.
 3. The bridge is live at
-   `https://bzihnali.github.io/thirdeye-bridge/bridge-v1.html`.
+   `https://eightbitnode.github.io/thirdeye-bridge/bridge-v1.html`.
+
+**The username is part of the origin.** The account was renamed from `bzihnali` to
+`eightbitnode` before any player had stored a config, so the old origin
+(`bzihnali.github.io`) was abandoned at zero cost. It will not be free again: once a
+player's settings live under an origin, renaming the account silently strands them,
+because `localStorage` is scoped to the host. GitHub's repository redirects do not
+cover Pages hostnames, so the old URL simply stops resolving.
 
 A private repository is fine here — GitHub Pages serves from private repos on paid
 plans, and that is how this one is configured. On a free account the repo would
