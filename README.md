@@ -37,15 +37,26 @@ There is no backend. GitHub serves a static file and never learns anything.
 
 ## Deploying
 
-1. Create a **public** repository named `thirdeye-bridge` (public is required for
-   GitHub Pages on a free account; nothing here is secret).
-2. Commit every file in this directory to the default branch, at the repository root.
-3. Settings → Pages → Source: *Deploy from a branch*, branch `main`, folder `/ (root)`.
-4. The bridge is live at:
-   `https://<username>.github.io/thirdeye-bridge/bridge-v1.html`
+**Status: deployed.** Live at
+`https://bzihnali.github.io/thirdeye-bridge/bridge-v1.html`, which is the URL
+`core/storage_bridge.js` in the Third Eye repo pins as `BRIDGE_URL`.
+
+1. Commit every file in this directory to the default branch, at the repository root.
+2. Settings → Pages → Source: *Deploy from a branch*, branch `main`, folder `/ (root)`.
+3. The bridge is live at
+   `https://bzihnali.github.io/thirdeye-bridge/bridge-v1.html`.
+
+A private repository is fine here — GitHub Pages serves from private repos on paid
+plans, and that is how this one is configured. On a free account the repo would
+have to be public instead; either way the served URL is identical, so the choice
+does not affect the contract below.
 
 Verify by opening that URL directly. The page should be blank and its tab title
 should read `TE_BRIDGE_READY:v1`. The browser console should show no CSP errors.
+
+`tests/test_storage_bridge.js` in the mod repo pins the deployed origin, so a
+change to `BRIDGE_URL` fails the suite instead of silently orphaning every
+player's config.
 
 ## The one rule
 
