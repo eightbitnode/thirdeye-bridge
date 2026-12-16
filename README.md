@@ -117,14 +117,20 @@ request (a repeat is ignored as a replay) while the key stays fixed. For a chunk
 that is the buffer key.
 
 Responses are `{ id, ok, _seq, data?, error?, chunked?, part?, total?, savePartAck? }`.
+Every `saveChunk` ack — the final one included — carries `savePartAck` with the
+part it stored, so the caller can tell it from a redelivered ack of an earlier
+chunk; all chunks of one save share the same buffer id.
 
 Three invariants, each of which fails silently if broken:
 
 - **`_seq` must increment on every response.** Assigning `document.title` a string
   it already holds fires no `HTMLTitle` event, so a response identical to the
   previous one would vanish.
-- **Chunk commit happens only on the final part.** A lost chunk must never leave a
-  half-written config in storage.
+- **Chunk commit happens only on the final part, and only when every part is
+  present.** `new Array(total)` is sparse and `join('')` skips holes, so a save
+  whose final part arrives with an earlier part missing is refused with
+  `Missing save chunk <n>` and commits nothing. A truncated config must never be
+  reported as saved.
 - **Chunks are 1500 characters in both directions.** The title channel truncates
   silently around 4096.
 

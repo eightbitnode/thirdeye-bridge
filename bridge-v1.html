@@ -39,7 +39,7 @@
     // page's logged errors, so a stale cached shell is identifiable from the mod's
     // console instead of being inferred. The filename version covers protocol
     // breaks; this covers same-protocol revisions.
-    var SHELL_REV = 4;
+    var SHELL_REV = 5;
     var CHUNK_SIZE = 1500;
     var MAX_CHUNKS = 5000;
     var BUFFER_TTL_MS = 30000;
@@ -91,10 +91,13 @@
         send(id, true);
     }
 
-    // Chunks accumulate and commit only on the final part, so a lost chunk can
-    // never leave a half-written config in storage. The ack carries part/total:
-    // without them the mod cannot tell "chunk 1 of 3 stored" from "the save is
-    // complete", and would finish after the first chunk.
+    // Chunks accumulate and commit only on the final part, and only after
+    // checking that every earlier part actually arrived. `new Array(total)` is
+    // sparse and `join('')` skips holes, so committing without that check would
+    // store a value with a chunk silently missing and still answer "ok" --- a
+    // truncated config that looks saved. The ack carries part/total: without
+    // them the mod cannot tell "chunk 1 of 3 stored" from "the save is complete",
+    // and would finish after the first chunk.
     function opSaveChunk(id, key, part, total, chunk) {
         if (!Number.isInteger(part) || !Number.isInteger(total) ||
             part < 0 || part >= total || total > MAX_CHUNKS) {
@@ -108,13 +111,22 @@
         _saveBuffers[id][part] = String(chunk);
 
         if (part + 1 === total) {
+            for (var i = 0; i < total; i++) {
+                if (typeof _saveBuffers[id][i] !== 'string') {
+                    delete _saveBuffers[id];
+                    send(id, false, undefined, 'Missing save chunk ' + i);
+                    return;
+                }
+            }
             var full = _saveBuffers[id].join('');
             delete _saveBuffers[id];
             localStorage.setItem(String(key), full);
-            send(id, true);
-        } else {
-            send(id, true, undefined, undefined, { savePartAck: part });
         }
+        // Every ack echoes the part it stored, the final one included, so the
+        // caller can match an ack to the request that earned it. Without this
+        // the caller only has the buffer id, which every chunk of one save
+        // shares --- a redelivered earlier ack would look like the current one.
+        send(id, true, undefined, undefined, { savePartAck: part });
     }
 
     function opLoad(id, key) {

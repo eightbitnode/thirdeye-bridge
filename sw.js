@@ -12,7 +12,7 @@
 // bytes it was trying to replace. Network-first costs one request per launch
 // (already paid) and bounds staleness at a single session.
 
-const CACHE_NAME = 'te-bridge-v1-4';
+const CACHE_NAME = 'te-bridge-v1-5';
 const SHELL = './bridge-v1.html';
 
 self.addEventListener('install', function (event) {
